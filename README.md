@@ -1,7 +1,6 @@
 # Selection Translator — macOS
 
-A native Swift/AppKit menu-bar application. It requires no Hammerspoon, Lua or
-Node.js. It uses a configurable OpenAI **Chat Completions**-compatible API and
+A native Swift/AppKit menu-bar application.  It uses a configurable OpenAI **Chat Completions**-compatible API and
 does not run or bundle its own model. Requires macOS 13 or newer.
 
 Plan for the standalone MLX mode and HF model downloads: [docs/LOCAL_MODELS_PLAN.md](docs/LOCAL_MODELS_PLAN.md).
@@ -12,15 +11,12 @@ This is a feature plan for now — no MLX engine has been added and no weights h
 After building: **`dist/Selection Translator.app`**.
 
 1. Copy the application to `/Applications` and launch it from that location.
-2. Check that the chosen key combination does not collide with Hammerspoon or
-   another program. The default shortcut is now **Command + backslash** (`⌘\`).
-   This project does not modify the Lua configuration.
+2. The default shortcut is now **Command + backslash** (`⌘\`).
 3. Click the menu-bar icon → **Ustawienia…** (Settings…).
 4. In the **API** tab enter the full URL, the model name and the optional key.
    You choose the result language in **Tłumacz i wklej → Język i skrót** (Translate & paste → Language and shortcut)
    or **Tłumacz do okna → Język i skrót** (Translate to window → Language and shortcut) — not in the connection settings.
    The default URL is `http://127.0.0.1:12382/v1/chat/completions`, the model is `small`.
-   **The key is initially empty — it is not imported from Hammerspoon.**
 5. Grant the app the **System Settings → Privacy & Security → Accessibility**
    permission. Buttons leading to these settings are also available in the app.
 6. Go back to your editor/Slack, select text and press the configured shortcut

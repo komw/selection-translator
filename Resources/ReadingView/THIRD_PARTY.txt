@@ -1,0 +1,4 @@
+DOMPurify 3.5.0
+https://github.com/cure53/DOMPurify
+Vendored for WebKit/Safari without the native Sanitizer API.
+See LICENSE for Apache-2.0 / MPL-2.0 dual licensing.
