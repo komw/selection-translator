@@ -5,20 +5,20 @@
     'table','thead','tbody','tfoot','tr','td','th','caption','colgroup','col','font','style','img'];
   const attrs = ['style','class','dir','lang','title','href','src','alt','width','height',
     'start','value','colspan','rowspan','align','color','face','size'];
-  // Compatibility fallback only. The native client supplies the selected palette
-  // from TranslatorCore; never accept arbitrary CSS values in the palette.
-  const defaultPalette = {background:'#11131c', surface:'#1a2030', raised:'#25243b', text:'#e7eaf3', secondary:'#b4bdcf', accent:'#adb5ff', border:'#343c50', selection:'#46527b'};
-  const paletteFor = (payload) => {
-    const palette = payload.theme;
-    return palette && Object.keys(defaultPalette).every(key => typeof palette[key] === 'string' && /^#[0-9a-f]{6}$/i.test(palette[key])) ? palette : defaultPalette;
+  // Capture the native shell's palette before inserting any copied HTML/CSS.
+  // A new shell is loaded whenever the selected theme changes.
+  const colorKeys = ['background', 'surface', 'raised', 'text', 'secondary', 'accent', 'border', 'selection'];
+  let palette;
+  const readPalette = () => {
+    const rootStyle = getComputedStyle(document.documentElement);
+    const colors = colorKeys.map(key => [key, rootStyle.getPropertyValue(`--reading-${key}`).trim()]);
+    return colors.every(([, value]) => /^#[0-9a-f]{6}$/i.test(value)) ? Object.fromEntries(colors) : null;
   };
   // Preserve semantic formatting/weights, but not a copied app's light canvas,
   // black text or oversized fonts. Inline !important also beats copied CSS rules
   // and inline !important declarations without changing the saved rich result.
-  const applyReadingTheme = (target, payload) => {
-    const palette = paletteFor(payload);
-    document.documentElement.dataset.theme = ['graphite','midnight','forest','plum'].includes(payload.themeID) ? payload.themeID : 'graphite';
-    for (const key of Object.keys(defaultPalette)) {
+  const applyReadingTheme = (target) => {
+    for (const key of colorKeys) {
       document.documentElement.style.setProperty(`--reading-${key}`, palette[key], 'important');
     }
     for (const root of [document.documentElement, document.body]) {
@@ -55,12 +55,14 @@
   globalThis.selectionTranslatorRender = (payload) => {
     const target = document.querySelector('#translation');
     if (!target) return false;
+    palette = palette || readPalette();
+    if (!palette) return false;
     if (typeof payload.html !== 'string') {
       const text = document.createElement('pre');
       text.className = 'plain-result';
       text.textContent = String(payload.text || 'Waiting for translation…');
       target.replaceChildren(text);
-      applyReadingTheme(target, payload);
+      applyReadingTheme(target);
       return true;
     }
     if ('setHTML' in Element.prototype) {
@@ -77,7 +79,7 @@
       // Move parsed nodes directly: no serialization/innerHTML re-parsing.
       target.replaceChildren(fragment);
     }
-    applyReadingTheme(target, payload);
+    applyReadingTheme(target);
     return true;
   };
 })();

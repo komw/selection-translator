@@ -42,26 +42,24 @@ import TranslatorMac
         } else { RuntimeDiagnostics.record("reading_assets_missing") }
         RuntimeDiagnostics.record("reading_webview_create_begin")
         web = WKWebView(frame: .zero, configuration: config)
-        web.underPageBackgroundColor = NSColor(themeHex: ApplicationTheme.graphite.palette.background)
         RuntimeDiagnostics.record("reading_webview_create_done")
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 740, height: 620),
             styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
         super.init(window: window)
         window.title = "Translation for Reading"
         window.appearance = NSAppearance(named: .darkAqua)
-        window.backgroundColor = NSColor(themeHex: ApplicationTheme.graphite.palette.background)
         window.titlebarAppearsTransparent = true
         window.minSize = NSSize(width: 460, height: 380)
         window.isReleasedWhenClosed = false
         window.delegate = self
-        header.font = .systemFont(ofSize: 18, weight: .semibold); header.textColor = .white
-        status.font = .systemFont(ofSize: 12, weight: .medium); status.textColor = NSColor.white.withAlphaComponent(0.72)
-        source.font = .systemFont(ofSize: 11); source.textColor = NSColor.white.withAlphaComponent(0.62)
+        header.font = .systemFont(ofSize: 18, weight: .semibold)
+        status.font = .systemFont(ofSize: 12, weight: .medium)
+        source.font = .systemFont(ofSize: 11)
         source.isSelectable = false; source.maximumNumberOfLines = 2; source.cell?.truncatesLastVisibleLine = true
-        footer.font = .systemFont(ofSize: 10.5); footer.textColor = NSColor.white.withAlphaComponent(0.62)
+        footer.font = .systemFont(ofSize: 10.5)
         for field in [header, status, footer] { field.lineBreakMode = .byTruncatingTail }
         web.navigationDelegate = self
-        fallback.font = .systemFont(ofSize: 13); fallback.textColor = .white
+        fallback.font = .systemFont(ofSize: 13)
         fallback.isEditable = false; fallback.isSelectable = true; fallback.isHidden = true
         fallback.cell?.truncatesLastVisibleLine = true
         copyButton.target = self; copyButton.action = #selector(copyResult)
@@ -73,7 +71,7 @@ import TranslatorMac
 
     func update(_ state: ReadingTranslationState) {
         guard let window = window else { return }
-        let changed = currentID != state.id
+        let reloadPage = currentID != state.id || appliedTheme != state.theme
         currentID = state.id; latest = state; renderVersion += 1
         applyTheme(state.theme)
         copyButton.isEnabled = state.isComplete
@@ -81,7 +79,7 @@ import TranslatorMac
         status.stringValue = state.isComplete ? "Done — select text in the result to copy it" : "Translating… close this window to cancel"
         let excerpt = String(state.sourceText.prefix(250))
         source.stringValue = "Source: " + excerpt + (state.sourceText.utf8.count > excerpt.utf8.count ? "…" : "")
-        if changed { reloadDocument() }
+        if reloadPage { reloadDocument(theme: state.theme) }
         if !window.isVisible {
             let frame = (NSScreen.screens.first { $0.frame.contains(NSEvent.mouseLocation) } ?? NSScreen.main)?.visibleFrame
             if let frame = frame {
@@ -119,11 +117,11 @@ import TranslatorMac
         fallback.textColor = NSColor(themeHex: palette.text)
         for label in [status, source, footer] { label.textColor = NSColor(themeHex: palette.secondary) }
     }
-    private func reloadDocument() {
+    private func reloadDocument(theme: ApplicationTheme) {
         pageGeneration += 1; renderInFlight = false; renderedVersion = -1; renderingUnavailable = false
         fallback.isHidden = true; web.isHidden = false
         ready = false; web.stopLoading()
-        expectedNavigation = web.loadHTMLString(ReadingViewHTML.document(theme: latest?.theme ?? .graphite), baseURL: nil)
+        expectedNavigation = web.loadHTMLString(ReadingViewHTML.document(theme: theme), baseURL: nil)
         pageTimeout?.cancel()
         let generation = pageGeneration
         pageTimeout = Task { [weak self] in
@@ -142,8 +140,7 @@ import TranslatorMac
         guard !renderInFlight, renderedVersion != renderVersion else { return }
         renderInFlight = true
         let version = renderVersion, generation = pageGeneration
-        let payload: [String: Any] = ["text": state.translatedText, "html": state.html as Any? ?? NSNull(),
-                                      "themeID": state.theme.rawValue, "theme": state.theme.palette.webValues]
+        let payload: [String: Any] = ["text": state.translatedText, "html": state.html as Any? ?? NSNull()]
         web.callAsyncJavaScript("return globalThis.selectionTranslatorRender(payload)", arguments: ["payload": payload],
             in: nil, in: .defaultClient) { [weak self] result in
                 guard let self = self, self.pageGeneration == generation, self.currentID == state.id else { return }

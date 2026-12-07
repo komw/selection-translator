@@ -77,14 +77,27 @@ public struct KeychainStore: CredentialStorage {
         try configuration.validate()
         let key = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
         guard key.rangeOfCharacter(from: .newlines) == nil else { throw TranslatorError.message("The API key must not contain a newline.") }
-        guard !keyReadFailed || !key.isEmpty else {
+        let keepUnreadKey = configuration.provider == .localMLX && keyReadFailed && key.isEmpty
+        guard !keyReadFailed || keepUnreadKey || !key.isEmpty else {
             throw TranslatorError.message("Keychain could not be read. Enter the key again to avoid accidentally deleting it.")
         }
         let data = try JSONEncoder().encode(configuration)
-        // Persist no settings if saving the credential fails.
-        if key != self.apiKey || keyReadFailed { try credentials.write(key) }
+        // Local mode may be saved without access to the API credential. Do not overwrite an unread key.
+        if !keepUnreadKey && (key != self.apiKey || keyReadFailed) { try credentials.write(key) }
         defaults.set(data, forKey: Self.configurationKey)
         self.configuration = configuration; self.apiKey = key
-        keyReadFailed = false; startupWarning = nil
+        if !keepUnreadKey { keyReadFailed = false; startupWarning = nil }
+    }
+
+    /// Updates the saved start-at-login preference to the system's actual
+    /// state without touching the API key or any other setting.
+    public func syncStartAtLogin(_ enabled: Bool) {
+        guard configuration.startAtLogin != enabled else { return }
+        var updated = configuration
+        updated.startAtLogin = enabled
+        if let data = try? JSONEncoder().encode(updated) {
+            defaults.set(data, forKey: Self.configurationKey)
+        }
+        configuration = updated
     }
 }

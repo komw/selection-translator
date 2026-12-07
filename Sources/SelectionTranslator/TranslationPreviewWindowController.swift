@@ -44,7 +44,6 @@ private final class TranslationPreviewPanel: NSPanel {
         surface.frame = NSRect(x: 0, y: 0, width: 700, height: 500)
         panel.contentView = surface
         title.font = .systemFont(ofSize: 17, weight: .semibold)
-        title.textColor = NSColor.white.withAlphaComponent(0.96)
         subtitle.font = .systemFont(ofSize: 11.5, weight: .medium)
         for label in [title, subtitle, footer] { label.maximumNumberOfLines = 1; label.lineBreakMode = .byTruncatingTail }
         for caption in [sourceTitle, resultTitle] { caption.font = .systemFont(ofSize: 10.5, weight: .semibold) }
@@ -56,9 +55,9 @@ private final class TranslationPreviewPanel: NSPanel {
         source.font = .systemFont(ofSize: 13); source.maximumNumberOfLines = 8
         result.font = .systemFont(ofSize: 14); result.maximumNumberOfLines = 12
         footer.font = .systemFont(ofSize: 10.5, weight: .medium)
-        setImage(icon, symbol: "character.bubble.fill", tint: .white)
-        setImage(sourceGlyph, symbol: "doc.plaintext", tint: NSColor.white.withAlphaComponent(0.65))
-        setImage(resultGlyph, symbol: "sparkles", tint: NSColor(calibratedRed: 0.70, green: 0.76, blue: 1, alpha: 1))
+        setImage(icon, symbol: "character.bubble.fill")
+        setImage(sourceGlyph, symbol: "doc.plaintext")
+        setImage(resultGlyph, symbol: "sparkles")
         iconBackground.addSubview(icon)
         for view in [sourceTitle, sourceGlyph, source] as [NSView] { sourceCard.addSubview(view) }
         for view in [resultTitle, resultGlyph, result] as [NSView] { resultCard.addSubview(view) }
@@ -82,10 +81,9 @@ private final class TranslationPreviewPanel: NSPanel {
         result.stringValue = state.translatedText.isEmpty ? "Waiting for the first translation fragments…"
             : (end.utf8.count < state.translatedText.utf8.count ? "…\n" : "") + end
         badge.isLive = !state.translatedText.isEmpty
-        result.textColor = NSColor(themeHex: state.translatedText.isEmpty && appliedStyle?.increaseContrast != true ? theme.palette.secondary : theme.palette.text)
+        if let style = appliedStyle { applyResultColor(style) }
         if log { RuntimeDiagnostics.record("preview_labels_done"); lastLogTime = now }
         if !window.isVisible {
-            applyAppearance()
             observeAppearance()
             let screen = NSScreen.screens.first { $0.frame.contains(NSEvent.mouseLocation) } ?? NSScreen.main
             if let frame = screen?.visibleFrame {
@@ -114,27 +112,30 @@ private final class TranslationPreviewPanel: NSPanel {
         ) { [weak self] _ in MainActor.assumeIsolated { self?.applyAppearance() } }
     }
     private func applyAppearance() {
-        let workspace = NSWorkspace.shared
-        let style = PreviewAppearance(reduceTransparency: workspace.accessibilityDisplayShouldReduceTransparency,
-                                      increaseContrast: workspace.accessibilityDisplayShouldIncreaseContrast, theme: theme)
+        let style = PreviewAppearance(increaseContrast: NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast, theme: theme)
         guard style != appliedStyle else { return }
         appliedStyle = style
         surface.style = style; sourceCard.style = style; resultCard.style = style
-        let palette = theme.palette
-        let secondary = NSColor(themeHex: style.increaseContrast ? palette.text : palette.secondary)
-        iconBackground.theme = theme; badge.theme = theme
-        title.textColor = NSColor(themeHex: palette.text)
-        source.textColor = NSColor(themeHex: palette.text, alpha: style.sourceTextOpacity)
-        result.textColor = NSColor(themeHex: style.increaseContrast || badge.isLive ? palette.text : palette.secondary)
-        sourceGlyph.contentTintColor = secondary; sourceTitle.textColor = secondary
+        iconBackground.style = style; badge.style = style
+        let text = NSColor(themeHex: style.palette.text)
+        let secondary = NSColor(themeHex: style.secondaryText)
+        icon.contentTintColor = NSColor(themeHex: style.palette.onAccent)
+        title.textColor = text; source.textColor = text
+        applyResultColor(style)
+        sourceTitle.textColor = NSColor(themeHex: style.cardCaption(highlighted: false))
+        sourceGlyph.contentTintColor = sourceTitle.textColor
         subtitle.textColor = secondary; footer.textColor = secondary
-        resultTitle.textColor = NSColor(themeHex: style.increaseContrast ? palette.text : palette.accent)
+        resultTitle.textColor = NSColor(themeHex: style.cardCaption(highlighted: true))
         resultGlyph.contentTintColor = resultTitle.textColor
-        RuntimeDiagnostics.record("preview_appearance", ["transparency": "\(style.usesTransparency)", "high_contrast": "\(style.increaseContrast)"])
+        RuntimeDiagnostics.record("preview_appearance", ["theme": theme.rawValue, "high_contrast": "\(style.increaseContrast)"])
     }
-    private func setImage(_ image: NSImageView, symbol: String, tint: NSColor) {
-        image.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
-        image.contentTintColor = tint; image.imageScaling = .scaleProportionallyDown
+    private func applyResultColor(_ style: PreviewAppearance) {
+        result.textColor = NSColor(themeHex: badge.isLive ? style.palette.text : style.secondaryText)
+    }
+    private func setImage(_ image: NSImageView, symbol: String) {
+        let glyph = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
+        glyph?.isTemplate = true
+        image.image = glyph; image.imageScaling = .scaleProportionallyDown
     }
     private func setFrames(size: NSSize) {
         let layout = PreviewLayout(size: size)

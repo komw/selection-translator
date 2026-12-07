@@ -59,9 +59,11 @@ func decodeSlack(_ data: Data) throws -> [String: Any] {
         await runPreviewTests(suite)
         await runReadingTests(suite)
         await runThemeTests(suite)
+        runLoginItemTests(suite)
         await runRuntimeTests(suite)
         await runFailureTests(suite)
         await runAPITests(suite)
+        await runLocalModelTests(suite)
         print("\(suite.passed) passed, \(suite.failed) failed")
         exit(suite.failed == 0 ? 0 : 1)
     }

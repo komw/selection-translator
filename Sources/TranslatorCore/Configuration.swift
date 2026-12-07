@@ -14,6 +14,8 @@ public struct TranslatorConfiguration: Codable, Equatable {
     public var debugInput = false
     public var showTranslationPreview = true
     public var streamResponses = true
+    public var startAtLogin = false
+    public var modelAutoUnloadSeconds = 60
     public var shortcut = KeyboardShortcut.default
     public var reading = ReadingTranslationConfiguration()
     private var shortcutDefaultsVersion = 2
@@ -23,7 +25,7 @@ public struct TranslatorConfiguration: Codable, Equatable {
         case provider, localModelID, localModelRevision
         case endpoint, model, targetLanguage, plainPrompt, formattedPrompt, theme
         case translateCodeText, debugInput, shortcut, shortcutDefaultsVersion
-        case showTranslationPreview, streamResponses, reading
+        case showTranslationPreview, streamResponses, reading, startAtLogin, modelAutoUnloadSeconds
     }
     // Preserve existing v1 settings when upgrading from the fixed-shortcut app.
     public init(from decoder: Decoder) throws {
@@ -42,6 +44,9 @@ public struct TranslatorConfiguration: Codable, Equatable {
         debugInput = try values.decodeIfPresent(Bool.self, forKey: .debugInput) ?? debugInput
         showTranslationPreview = try values.decodeIfPresent(Bool.self, forKey: .showTranslationPreview) ?? showTranslationPreview
         streamResponses = try values.decodeIfPresent(Bool.self, forKey: .streamResponses) ?? streamResponses
+        startAtLogin = try values.decodeIfPresent(Bool.self, forKey: .startAtLogin) ?? startAtLogin
+        let savedAutoUnload = try values.decodeIfPresent(Int.self, forKey: .modelAutoUnloadSeconds) ?? modelAutoUnloadSeconds
+        modelAutoUnloadSeconds = min(3600, max(0, savedAutoUnload))
         shortcut = try values.decodeIfPresent(KeyboardShortcut.self, forKey: .shortcut) ?? shortcut
         reading = try values.decodeIfPresent(ReadingTranslationConfiguration.self, forKey: .reading) ?? reading
         let savedVersion = try values.decodeIfPresent(Int.self, forKey: .shortcutDefaultsVersion) ?? 1

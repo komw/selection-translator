@@ -8,14 +8,14 @@ public struct ModelRepository: Codable, Hashable {
         let parts = id.split(separator: "/", omittingEmptySubsequences: false)
         guard id.count <= 200, parts.count == 2, parts.allSatisfy({ part in
             !part.isEmpty && !part.contains("..") && !part.contains("--")
-                && part.range(of: "^[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?$", options: .regularExpression) != nil
+                && part.range(of: #"\A[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?\z"#, options: .regularExpression) != nil
         }) else { throw LocalModelError.invalidRepository }
         self.id = id
     }
     public static let recommended = "mlx-community/gemma-4-e2b-it-4bit"
-    public var storageKey: String { id.replacingOccurrences(of: "/", with: "--") }
-    public static func validRevision(_ value: String) -> Bool {
-        value.range(of: "^[0-9a-f]{40}$", options: .regularExpression) != nil
+    public static func validRevision(_ value: String) -> Bool { isHex(value, length: 40) }
+    fileprivate static func isHex(_ value: String, length: Int) -> Bool {
+        value.utf8.count == length && value.utf8.allSatisfy { (48...57).contains($0) || (97...102).contains($0) }
     }
     public static func safeFile(_ path: String) -> Bool {
         let parts = path.split(separator: "/", omittingEmptySubsequences: false)
@@ -37,7 +37,10 @@ public struct LocalModelFile: Codable, Equatable {
     public let path: String
     public let bytes: Int64
     public let sha256: String?
-    public init(path: String, bytes: Int64, sha256: String? = nil) { self.path = path; self.bytes = bytes; self.sha256 = sha256 }
+    public let gitBlobID: String?
+    public init(path: String, bytes: Int64, sha256: String? = nil, gitBlobID: String? = nil) {
+        self.path = path; self.bytes = bytes; self.sha256 = sha256; self.gitBlobID = gitBlobID
+    }
 }
 public struct LocalModelDescriptor: Codable, Equatable {
     public let repository: ModelRepository
@@ -55,12 +58,15 @@ public struct LocalModelDescriptor: Codable, Equatable {
     public func validate() throws {
         _ = try ModelRepository(repository.id)
         guard ModelRepository.validRevision(revision), !files.isEmpty, files.count <= 256,
-              Set(files.map(\.path)).count == files.count,
-              files.contains(where: { $0.path == "config.json" }),
+              Set(files.map { $0.path.lowercased() }).count == files.count,
+              Set(["config.json", "tokenizer.json", "tokenizer_config.json"]).isSubset(of: Set(files.map(\.path))),
               files.contains(where: { $0.path.hasSuffix(".safetensors") }),
-              files.contains(where: { ["tokenizer.json", "tokenizer.model", "sentencepiece.bpe.model"].contains($0.path) }),
-              files.allSatisfy({ ModelRepository.neededFile($0.path) && $0.bytes > 0 && $0.bytes < 64 * 1024 * 1024 * 1024
-                  && ($0.sha256 == nil || $0.sha256!.range(of: "^[0-9a-f]{64}$", options: .regularExpression) != nil) }) else {
+              files.allSatisfy({ file in
+                  !file.path.contains("/") && ModelRepository.neededFile(file.path) && file.bytes > 0
+                      && file.bytes < 64 * 1024 * 1024 * 1024
+                      && (file.sha256.map { ModelRepository.isHex($0, length: 64) } ?? true)
+                      && (file.gitBlobID.map(ModelRepository.validRevision) ?? true)
+              }) else {
             throw LocalModelError.invalidManifest
         }
         guard LocalModelSupport.architectures.contains(architecture) else { throw LocalModelError.unsupportedArchitecture }
@@ -71,27 +77,45 @@ public enum LocalModelSupport {
 }
 public enum LocalModelError: Error, LocalizedError, Equatable {
     case invalidRepository, invalidManifest, unsupportedArchitecture, notDownloaded, unavailableHardware, missingEngine
-    case download(Int), connection(Int), integrity, noSpace, engine, contextTooLong, outputLimit
+    case download(Int), connection(Int), integrity, noSpace, engine, contextTooLong, outputLimit, invalidOutput, timeout
     public var errorDescription: String? {
         switch self {
         case .invalidRepository: return "Enter a Hugging Face ID in owner/repository format, without a URL or local paths."
         case .invalidManifest: return "The repository does not contain a complete, safe MLX model (config, tokenizer, and safetensors)."
         case .unsupportedArchitecture: return "This model architecture is not supported by the bundled MLX text engine."
         case .notDownloaded: return "Download and select a model in the Local models tab. Entering a name alone is not enough."
-        case .unavailableHardware: return "Local MLX mode requires Apple Silicon and macOS 14 or later. Use the API on this computer."
+        case .unavailableHardware: return "Local MLX requires the native Apple Silicon build and macOS 14 or later. Use the API in this build or on Intel."
         case .missingEngine: return "This copy of the app is missing a properly built MLX engine. Install the full version with the helper."
-        case .download(let status): return "Hugging Face returned HTTP \(status). Check the repository, HF token, model access, and model terms."
+        case .download(let status): return "Hugging Face returned HTTP \(status). Check the repository and its terms. This version supports only public, ungated models."
         case .connection(let code): return "Could not download data from Hugging Face (code \(code)). Check your network and try resuming the download."
         case .integrity: return "The model files are incomplete or have an invalid checksum. Download them again."
         case .noSpace: return "There is not enough space for the model and temporary files. Free up space and try again."
         case .engine: return "The local MLX engine stopped or returned an invalid response. The model may have exceeded the available memory."
         case .contextTooLong: return "The selection and prompt exceed the local model's safe context limit. Select a shorter passage."
         case .outputLimit: return "The local model reached the response limit. The partial result was not pasted; select a shorter text."
+        case .invalidOutput: return "The local model did not return a valid translation. Try a shorter selection or a different model."
+        case .timeout: return "The local model took too long to load or translate. Try a shorter selection or close other memory-intensive apps."
         }
     }
     public var presentation: TranslationFailure {
         .init(title: "Local model problem", message: errorDescription ?? "Could not start the model.", code: "local_model", action: .modelSettings)
     }
+}
+
+// The block below is copied verbatim by build-helper.sh into
+// ModelHelper/Sources/MLXEngine/EngineProtocol.swift (the helper package is
+// self-contained: xcodebuild cannot materialize a ".." path dependency). The
+// JSON wire types must stay field-compatible on both sides of the pipe;
+// edit them HERE, never in the generated helper copy.
+// ====HELPER-MIRROR-BEGIN====
+public enum LocalEngineLimits {
+    public static let protocolVersion = "protocol-1"
+    public static let inputBytes = 512 * 1024
+    public static let requestBytes = 1024 * 1024
+    public static let outputBytes = 1024 * 1024
+    public static let eventBytes = 6 * outputBytes + 1024 // Worst-case JSON escaping plus metadata.
+    public static let contextTokens = 8192
+    public static let maxOutputTokens = 2048
 }
 
 public struct LocalEngineRequest: Codable {
@@ -100,7 +124,7 @@ public struct LocalEngineRequest: Codable {
     public let prompt: String
     public let input: String
     public let maxTokens: Int
-    public init(id: String, modelPath: String, prompt: String, input: String, maxTokens: Int = 2048) {
+    public init(id: String, modelPath: String, prompt: String, input: String, maxTokens: Int = LocalEngineLimits.maxOutputTokens) {
         self.id = id; self.modelPath = modelPath; self.prompt = prompt; self.input = input; self.maxTokens = maxTokens
     }
 }
@@ -113,3 +137,4 @@ public struct LocalEngineEvent: Codable {
         self.id = id; self.type = type; self.text = text; self.code = code
     }
 }
+// ====HELPER-MIRROR-END====

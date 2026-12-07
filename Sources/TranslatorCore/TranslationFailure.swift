@@ -1,7 +1,18 @@
 import Foundation
 
 public struct TranslationFailure: Equatable, Identifiable {
-    public enum Action: Equatable { case apiSettings, accessibilitySettings, modelSettings, readingSettings }
+    public enum Action: Equatable {
+        case apiSettings, accessibilitySettings, modelSettings, readingSettings
+
+        public var diagnosticPrefix: String {
+            switch self {
+            case .apiSettings: return "api_error"
+            case .accessibilitySettings: return "permission_error"
+            case .modelSettings: return "local_error"
+            case .readingSettings: return "reading_error"
+            }
+        }
+    }
     public let id: UUID
     public let title: String
     public let message: String

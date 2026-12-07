@@ -1,21 +1,31 @@
 import Foundation
+import TranslatorCore
 import TranslatorMac
 
 @MainActor func runPreviewAppearanceTests(_ suite: TestSuite) {
-    suite.test("dark preview uses background-only subtle transparency") {
-        let style = PreviewAppearance(reduceTransparency: false, increaseContrast: false)
-        try expect(style.usesTransparency && style.backgroundOpacity > 0.9 && style.backgroundOpacity < 1)
-        try expect(style.cornerRadius == 24 && style.sourceTextOpacity >= 0.75)
+    suite.test("preview color roles use the saved theme's exact palette") {
+        for theme in ApplicationTheme.allCases {
+            let style = PreviewAppearance(increaseContrast: false, theme: theme)
+            let palette = theme.palette
+            try expect(style.palette == palette && style.outline == palette.border)
+            try expect(style.cardFill(highlighted: false) == palette.surface)
+            try expect(style.cardFill(highlighted: true) == palette.raised)
+            try expect(style.secondaryText == palette.secondary && style.cardCaption(highlighted: false) == palette.secondary)
+            try expect(style.cardCaption(highlighted: true) == palette.accent)
+        }
     }
-    suite.test("Reduce Transparency removes desktop transparency") {
-        let style = PreviewAppearance(reduceTransparency: true, increaseContrast: false)
-        try expect(!style.usesTransparency && style.backgroundOpacity == 1)
-    }
-    suite.test("Increase Contrast makes background opaque and text/edges stronger") {
-        let standard = PreviewAppearance(reduceTransparency: false, increaseContrast: false)
-        let accessible = PreviewAppearance(reduceTransparency: false, increaseContrast: true)
-        try expect(!accessible.usesTransparency && accessible.backgroundOpacity == 1)
-        try expect(accessible.borderOpacity > standard.borderOpacity && accessible.sourceTextOpacity > standard.sourceTextOpacity)
+    suite.test("Increase Contrast strengthens edges and labels without changing theme fills or accents") {
+        for theme in ApplicationTheme.allCases {
+            let standard = PreviewAppearance(increaseContrast: false, theme: theme)
+            let accessible = PreviewAppearance(increaseContrast: true, theme: theme)
+            try expect(accessible != standard && accessible.palette == standard.palette)
+            try expect(accessible.outline == theme.palette.secondary && accessible.outlineWidth > standard.outlineWidth)
+            try expect(accessible.secondaryText == theme.palette.text)
+            for highlighted in [false, true] {
+                try expect(accessible.cardFill(highlighted: highlighted) == standard.cardFill(highlighted: highlighted))
+            }
+            try expect(accessible.cardCaption(highlighted: true) == standard.cardCaption(highlighted: true))
+        }
     }
     suite.test("manual preview frames fit normal and compact windows without overlapping cards or badge") {
         for size in [CGSize(width: 700, height: 500), CGSize(width: 400, height: 400), CGSize(width: 320, height: 340)] {

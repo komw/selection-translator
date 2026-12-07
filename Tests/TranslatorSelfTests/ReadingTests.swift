@@ -183,7 +183,8 @@ import TranslatorMac
             try expect(shell.contains(policy))
         }
         try expect(!shell.contains("https://") && !shell.contains("http://"))
-        try expect(shell.contains("color-scheme: only dark") && shell.contains("--reading-background: #11131c"))
+        try expect(shell.contains("color-scheme: only dark"))
+        try expect(shell.contains("--reading-background: \(ApplicationTheme.graphite.palette.background);"))
         try expect(shell.contains("0.8125rem/1.6") && !shell.contains("color-scheme: light"))
     }
 }

@@ -4,13 +4,12 @@ import MLXLLM
 import MLXLMCommon
 import Tokenizers
 import Hub
-import TranslatorCore
 
 // Explicit protocol bridge, avoiding compiler-macro/runtime dependencies in our
 // helper. API contracts follow the pinned MLX/Transformers tokenizer protocols.
 private struct LocalTokenizerLoader: TokenizerLoader {
     func load(from directory: URL) async throws -> any MLXLMCommon.Tokenizer {
-        let tokenizer = try await AutoTokenizer.from(modelFolder: directory, hubApi: HubApi(useOfflineMode: true))
+        let tokenizer = try await AutoTokenizer.from(modelFolder: directory, hubApi: HubApi(cache: nil, hfToken: "", useOfflineMode: true))
         return LocalTokenizer(upstream: tokenizer)
     }
 }
@@ -46,8 +45,8 @@ private actor Engine {
         guard !busy else { Output.send(.init(id: request.id, type: "error", code: "busy")); return }
         busy = true; defer { busy = false }
         do {
-            guard request.input.utf8.count + request.prompt.utf8.count <= 512 * 1024,
-                  (1...4096).contains(request.maxTokens) else { throw LocalModelError.contextTooLong }
+            guard request.input.utf8.count + request.prompt.utf8.count <= LocalEngineLimits.inputBytes,
+                  (1...LocalEngineLimits.maxOutputTokens).contains(request.maxTokens) else { throw LocalModelError.contextTooLong }
             let directory = URL(fileURLWithPath: request.modelPath, isDirectory: true).resolvingSymlinksInPath()
             guard directory.isFileURL, FileManager.default.fileExists(atPath: directory.appendingPathComponent("ready.json").path) else {
                 throw LocalModelError.notDownloaded
@@ -61,14 +60,14 @@ private actor Engine {
             guard let model = container else { throw LocalModelError.engine }
             let input = try await model.prepare(input: UserInput(chat: [.system(request.prompt), .user(request.input)],
                                                                  additionalContext: ["enable_thinking": false]))
-            guard input.text.tokens.size <= 8192 else { throw LocalModelError.contextTooLong }
+            guard input.text.tokens.size + request.maxTokens <= LocalEngineLimits.contextTokens else { throw LocalModelError.contextTooLong }
             Output.send(.init(id: request.id, type: "generating"))
             let stream = try await model.generate(input: input, parameters: GenerateParameters(maxTokens: request.maxTokens, temperature: 0))
             var text = "", complete = false, last = ProcessInfo.processInfo.systemUptime
             for await event in stream {
                 if let chunk = event.chunk {
                     text += chunk
-                    guard text.utf8.count <= 4 * 1024 * 1024 else { throw LocalModelError.outputLimit }
+                    guard text.utf8.count <= LocalEngineLimits.outputBytes else { throw LocalModelError.outputLimit }
                     let now = ProcessInfo.processInfo.systemUptime
                     if now - last >= 0.04 { Output.send(.init(id: request.id, type: "chunk", text: text)); last = now }
                 }
@@ -92,14 +91,14 @@ private actor Engine {
 @main struct Main {
     static func main() {
         if CommandLine.arguments.contains("--self-check") {
-            let value = (MLXArray([Int32(1), 2, 3]) + 1).sum().item(Int32.self)
-            Output.send(.init(id: "self-check", type: value == 9 ? "ready" : "error", code: value == 9 ? "metal-ok" : "metal"))
+            let value = MLXArray([Int32(1), 2, 3]).sum(stream: .gpu).item(Int32.self)
+            Output.send(.init(id: "self-check", type: value == 6 ? "ready" : "error", code: value == 6 ? "metal-ok" : "metal"))
             return
         }
         let engine = Engine()
-        Output.send(.init(id: "startup", type: "ready", code: "protocol-1"))
+        Output.send(.init(id: "startup", type: "ready", code: LocalEngineLimits.protocolVersion))
         while let line = readLine() {
-            guard line.utf8.count <= 1024 * 1024, let data = line.data(using: .utf8),
+            guard line.utf8.count <= LocalEngineLimits.requestBytes, let data = line.data(using: .utf8),
                   let request = try? JSONDecoder().decode(LocalEngineRequest.self, from: data) else { continue }
             Task.detached { await engine.generate(request) }
         }

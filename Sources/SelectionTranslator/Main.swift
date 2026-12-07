@@ -15,6 +15,8 @@ import TranslatorMac
 
 @MainActor final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let settings = SettingsStore()
+    private let localEngine = LocalMLXService()
+    private lazy var launchAtLogin = AppLoginItemBackend()
     private var item: NSStatusItem!
     private var settingsWindow: SettingsWindowController?
     private var previewWindow: TranslationPreviewWindowController?
@@ -32,7 +34,7 @@ import TranslatorMac
         configuration: { [unowned self] in self.settings.configuration },
         apiKey: { [unowned self] in self.settings.apiKey },
         clipboard: SystemClipboard(), keyboard: SystemSelectionKeyboard(),
-        api: TranslationAPI(log: RuntimeDiagnostics.record), diagnostic: DebugLog.write,
+        api: TranslationAPI(log: RuntimeDiagnostics.record), local: localEngine, diagnostic: DebugLog.write,
         lifecycle: RuntimeDiagnostics.record)
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -67,6 +69,9 @@ import TranslatorMac
             "stream_enabled": "\(settings.configuration.streamResponses)",
         ])
         registerShortcut()
+        // The stored preference is the user's intent; the system state is the
+        // truth. Re-sync after a replaced .app can invalidate the login item.
+        settings.syncStartAtLogin(launchAtLogin.state == .enabled)
         translator.objectWillChange.sink { [weak self] _ in
             DispatchQueue.main.async { self?.updateIcon() }
         }.store(in: &subscriptions)
@@ -83,6 +88,7 @@ import TranslatorMac
         if !UserDefaults.standard.bool(forKey: "didOpenSettings") { openSettings(); settingsWindow?.selectAPITab() }
     }
     func applicationWillTerminate(_ notification: Notification) {
+        localEngine.unload()
         previewWindow?.hide(); readingWindow?.hide(); shortcut?.unregister(); readingShortcut?.unregister()
     }
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
@@ -117,15 +123,20 @@ import TranslatorMac
         presentingFailure = true; lastPresentedFailure = failure.id
         defer { presentingFailure = false }
         previewWindow?.hide()
-        let eventPrefix = failure.action == .apiSettings ? "api_error" : (failure.action == .readingSettings ? "reading_error" : "permission_error")
+        let eventPrefix = failure.action.diagnosticPrefix
         RuntimeDiagnostics.record(eventPrefix + "_presented", ["error_id": failure.code])
         let alert = NSAlert()
         alert.alertStyle = .warning
         alert.messageText = failure.title
         alert.informativeText = failure.message + "\n\nThe selection was not replaced with a translation. Technical details are available in the activity log."
         alert.addButton(withTitle: "Close")
-        let settingsTitle = failure.action == .accessibilitySettings ? "Grant Accessibility Access…"
-            : (failure.action == .readingSettings ? "Reading Settings…" : "API Settings…")
+        let settingsTitle: String
+        switch failure.action {
+        case .accessibilitySettings: settingsTitle = "Grant Accessibility Access…"
+        case .readingSettings: settingsTitle = "Reading Settings…"
+        case .apiSettings: settingsTitle = "API Settings…"
+        case .modelSettings: settingsTitle = "Local Models…"
+        }
         alert.addButton(withTitle: settingsTitle)
         alert.addButton(withTitle: "Open Log")
         NSApp.activate(ignoringOtherApps: true)
@@ -136,6 +147,7 @@ import TranslatorMac
             else {
                 openSettings()
                 if failure.action == .readingSettings { settingsWindow?.selectReadingTab() }
+                else if failure.action == .modelSettings { settingsWindow?.selectLocalModelsTab() }
                 else { settingsWindow?.selectAPITab() }
             }
         }
@@ -174,6 +186,7 @@ import TranslatorMac
         add("Shortcut Diagnostics…", #selector(showShortcutDiagnostics), to: menu, enabled: !translator.isBusy)
         add("Open Activity Log", #selector(openLog), to: menu)
         add("Open Translation Content Log", #selector(openInputLog), to: menu)
+        add("Start at login: \(launchAtLogin.state == .enabled ? "on" : "off")", #selector(toggleStartAtLogin), to: menu, enabled: !translator.isBusy)
         menu.addItem(.separator())
         add("Quit Selection Translator", #selector(quit), to: menu, key: "q", enabled: !translator.isBusy)
     }
@@ -245,6 +258,24 @@ import TranslatorMac
         SystemSelectionKeyboard.requestAccessibility()
         SystemSelectionKeyboard.openAccessibilitySettings()
     }
+    @objc private func toggleStartAtLogin() {
+        let target = launchAtLogin.state != .enabled
+        do {
+            try launchAtLogin.setEnabled(target)
+            settings.syncStartAtLogin(target)
+            RuntimeDiagnostics.record(target ? "login_item_enabled" : "login_item_disabled")
+        } catch {
+            let alert = NSAlert(); alert.alertStyle = .warning
+            alert.messageText = "Start at Login"
+            alert.informativeText = "The login item could not be updated: \(error.localizedDescription)\n\nYou can also enable or disable the app in System Settings → Login Items. Keeping the app in a stable location such as /Applications makes the login item most reliable."
+            alert.addButton(withTitle: "Open Login Items Settings")
+            alert.addButton(withTitle: "Close")
+            NSApp.activate(ignoringOtherApps: true)
+            if alert.runModal() == .alertFirstButtonReturn, let url = URL(string: "x-apple.systempreferences:com.apple.LoginItems-Settings.extension") {
+                NSWorkspace.shared.open(url)
+            }
+        }
+    }
     @objc private func openLog() {
         let url = RuntimeDiagnostics.url
         if FileManager.default.fileExists(atPath: url.path) { NSWorkspace.shared.open(url) }
@@ -273,15 +304,28 @@ import TranslatorMac
             }
             guard !self.translator.isBusy else { throw TranslatorError.message("Wait for the translation to finish before changing settings.") }
             try configuration.validate()
+            if configuration.provider == .localMLX {
+                if let error = LocalMLXService.availabilityError { throw error }
+                _ = try LocalModelCatalog.shared.readyDirectory(repository: ModelRepository(configuration.localModelID),
+                                                               revision: configuration.localModelRevision)
+            }
+            let previous = self.settings.configuration
             try shortcut.change(to: configuration.shortcut) {
                 if configuration.reading.enabled, let reading = self.readingShortcut {
                     try reading.change(to: configuration.reading.shortcut) { try self.settings.save(configuration, apiKey: key) }
                 } else { try self.settings.save(configuration, apiKey: key) }
             }
             if !configuration.reading.enabled { self.readingShortcut?.unregister() }
+            if configuration.provider != previous.provider || configuration.localModelID != previous.localModelID
+                || configuration.localModelRevision != previous.localModelRevision { self.localEngine.unload() }
+            self.localEngine.idleDelaySeconds = configuration.modelAutoUnloadSeconds
             self.shortcutError = nil; self.readingShortcutError = nil
             self.updateIcon()
-        }, recordingChanged: { [weak self] recording in
+            do { try self.launchAtLogin.setEnabled(configuration.startAtLogin) }
+            catch {
+                throw TranslatorError.message("The settings were saved, but the start-at-login preference could not be applied. You can change it in the menu-bar menu or in System Settings → Login Items.")
+            }
+        }, unloadLocalModel: { [weak self] in self?.localEngine.unload() }, recordingChanged: { [weak self] recording in
             guard let self = self, let shortcut = self.shortcut else { return }
             if recording { shortcut.suspend(); self.readingShortcut?.suspend() }
             else {

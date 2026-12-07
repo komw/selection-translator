@@ -5,16 +5,17 @@ import TranslatorCore
 /// Pure presentation policy/geometry, independent of window creation and text
 /// layout. Kept testable so styling cannot reintroduce Auto Layout cycles.
 public struct PreviewAppearance: Equatable {
-    public let reduceTransparency: Bool
     public let increaseContrast: Bool
     public let theme: ApplicationTheme
-    public init(reduceTransparency: Bool, increaseContrast: Bool, theme: ApplicationTheme = .graphite) {
-        self.reduceTransparency = reduceTransparency; self.increaseContrast = increaseContrast; self.theme = theme
+    public init(increaseContrast: Bool, theme: ApplicationTheme = .graphite) {
+        self.increaseContrast = increaseContrast; self.theme = theme
     }
-    public var usesTransparency: Bool { !reduceTransparency && !increaseContrast }
-    public var backgroundOpacity: CGFloat { usesTransparency ? 0.94 : 1 }
-    public var borderOpacity: CGFloat { increaseContrast ? 0.38 : 0.12 }
-    public var sourceTextOpacity: CGFloat { increaseContrast ? 0.96 : 0.76 }
+    public var palette: ThemePalette { theme.palette }
+    public var outline: String { increaseContrast ? palette.secondary : palette.border }
+    public var outlineWidth: CGFloat { increaseContrast ? 2 : 1 }
+    public var secondaryText: String { increaseContrast ? palette.text : palette.secondary }
+    public func cardFill(highlighted: Bool) -> String { highlighted ? palette.raised : palette.surface }
+    public func cardCaption(highlighted: Bool) -> String { highlighted ? palette.accent : secondaryText }
     public var cornerRadius: CGFloat { 24 }
 }
 

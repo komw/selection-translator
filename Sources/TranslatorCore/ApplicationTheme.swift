@@ -12,25 +12,36 @@ public enum ApplicationTheme: String, Codable, CaseIterable {
     public var palette: ThemePalette {
         switch self {
         case .graphite:
-            return .init(background: "#11131c", surface: "#1a2030", raised: "#25243b", text: "#e7eaf3", secondary: "#b4bdcf", accent: "#adb5ff", accentStart: "#546ef2", accentEnd: "#9059dc", border: "#343c50", selection: "#46527b")
+            // Graphite is achromatic, including its accent and selection.
+            return .init(background: "#1c1c1c", surface: "#282828", raised: "#333333",
+                         text: "#f2f2f2", secondary: "#bdbdbd", accent: "#d0d0d0",
+                         border: "#585858", selection: "#535353")
         case .midnight:
-            return .init(background: "#0b1628", surface: "#142641", raised: "#1d3557", text: "#e8f1ff", secondary: "#afc2dc", accent: "#8fc7ff", accentStart: "#3275c5", accentEnd: "#526ed3", border: "#324f73", selection: "#315a8b")
+            return .init(background: "#111b29", surface: "#182638", raised: "#20344d",
+                         text: "#eef5ff", secondary: "#b5c9df", accent: "#9acbff",
+                         border: "#46627f", selection: "#31557a")
         case .forest:
-            return .init(background: "#0f1c18", surface: "#192f27", raised: "#244236", text: "#e5f4ec", secondary: "#adc9ba", accent: "#8ee0bb", accentStart: "#287b62", accentEnd: "#379b8f", border: "#345646", selection: "#2c634f")
+            return .init(background: "#121e17", surface: "#1c2a21", raised: "#263b2d",
+                         text: "#edf6ef", secondary: "#b8cfbe", accent: "#9dd6ac",
+                         border: "#485e4e", selection: "#395a43")
         case .plum:
-            return .init(background: "#201322", surface: "#32203a", raised: "#49304e", text: "#f5e8f7", secondary: "#ccb6d1", accent: "#e3b0f0", accentStart: "#925bbd", accentEnd: "#c568a1", border: "#614369", selection: "#704e7d")
+            return .init(background: "#211824", surface: "#2e2133", raised: "#3f2c45",
+                         text: "#f8eff9", secondary: "#d5bfd9", accent: "#e8baf2",
+                         border: "#654e6c", selection: "#5e3c68")
         }
     }
 }
 public struct ThemePalette: Equatable {
     public let background: String, surface: String, raised: String
-    public let text: String, secondary: String, accent: String, accentStart: String, accentEnd: String
+    public let text: String, secondary: String, accent: String
     public let border: String, selection: String
+    /// Dark glyph on a solid accent background. Uses the existing palette pair.
+    public var onAccent: String { background }
     public var webValues: [String: String] {
         ["background": background, "surface": surface, "raised": raised, "text": text,
          "secondary": secondary, "accent": accent, "border": border, "selection": selection]
     }
-    public var colors: [String] { Array(webValues.values) + [accentStart, accentEnd] }
+    public var colors: [String] { Array(webValues.values) }
 }
 
 /// Stable navigation IDs avoid breaking error-dialog links when tabs move.

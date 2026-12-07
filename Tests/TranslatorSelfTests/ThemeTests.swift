@@ -74,6 +74,15 @@ import TranslatorMac
                 try expect(contrast(p.secondary, background) >= 4.5, "Low secondary contrast in \(theme)")
             }
             try expect(contrast(p.text, p.selection) >= 4.5)
+            try expect(contrast(p.onAccent, p.accent) >= 4.5, "Low icon contrast in \(theme)")
+        }
+    }
+    suite.test("Graphite is strictly grayscale, including its accent, icon and selection") {
+        let palette = ApplicationTheme.graphite.palette
+        for hex in palette.colors + [palette.onAccent] {
+            let value = UInt32(hex.dropFirst(), radix: 16)!
+            let gray = value & 255
+            try expect(value == gray * 0x010101, "Graphite must not tint \(hex)")
         }
     }
     suite.test("native colors match web sRGB tokens exactly") {
@@ -91,24 +100,18 @@ import TranslatorMac
         for theme in ApplicationTheme.allCases {
             let shell = ReadingViewHTML.document(theme: theme)
             try expect(shell.contains("data-theme=\"\(theme.rawValue)\""))
-            for key in ["background", "surface", "text", "accent", "border", "selection"] {
-                try expect(shell.contains("--reading-\(key): \(theme.palette.webValues[key]!)"))
+            for (key, color) in theme.palette.webValues {
+                try expect(shell.contains("--reading-\(key): \(color);"))
             }
             try expect(shell.contains("color-scheme: only dark") && shell.contains("0.8125rem/1.6"))
             try expect(shell.contains("script-src 'none'") && shell.contains("connect-src 'none'") && !shell.contains("<script"))
         }
     }
-    suite.test("theme invalidates HUD cache without weakening accessibility display options") {
-        for theme in ApplicationTheme.allCases {
-            for reduced in [false, true] {
-                for contrast in [false, true] {
-                    let style = PreviewAppearance(reduceTransparency: reduced, increaseContrast: contrast, theme: theme)
-                    try expect(style.theme == theme && style.backgroundOpacity == (reduced || contrast ? 1 : 0.94))
-                    try expect(style.usesTransparency == (!reduced && !contrast))
-                }
-            }
+    suite.test("every theme has a distinct cached preview appearance") {
+        let styles = ApplicationTheme.allCases.map { PreviewAppearance(increaseContrast: false, theme: $0) }
+        for (index, style) in styles.enumerated() {
+            try expect(!styles.dropFirst(index + 1).contains(style))
         }
-        try expect(PreviewAppearance(reduceTransparency: false, increaseContrast: false, theme: .forest) != PreviewAppearance(reduceTransparency: false, increaseContrast: false, theme: .plum))
     }
     suite.test("settings navigation uses stable IDs with symmetric action sections before API") {
         try expect(SettingsSection.allCases == [.replaceSelection, .readingWindow, .api, .appearance, .general])

@@ -39,6 +39,7 @@ public struct ReadingTranslationState: Equatable, Identifiable {
     private let clipboard: ClipboardAccess
     private let keyboard: SelectionKeyboard
     private let api: TranslationServing
+    private let local: TranslationServing
     private let pause: (UInt64) async throws -> Void
     private let diagnostic: ([String: Any]) -> Void
     private let lifecycle: (String, [String: String]) -> Void
@@ -49,6 +50,7 @@ public struct ReadingTranslationState: Equatable, Identifiable {
     private final class Run {
         let id = UUID().uuidString
         let action: TranslationAction
+        var provider = TranslationProvider.api
         init(action: TranslationAction) { self.action = action }
         let started = ProcessInfo.processInfo.systemUptime
         var original: ClipboardSnapshot?
@@ -59,12 +61,13 @@ public struct ReadingTranslationState: Equatable, Identifiable {
     }
     public init(configuration: @escaping () -> TranslatorConfiguration, apiKey: @escaping () -> String,
                 clipboard: ClipboardAccess, keyboard: SelectionKeyboard, api: TranslationServing = TranslationAPI(),
+                local: TranslationServing = LocalMLXService(),
                 pause: @escaping (UInt64) async throws -> Void = { try await Task.sleep(nanoseconds: $0) },
                 diagnostic: @escaping ([String: Any]) -> Void = { _ in },
                 lifecycle: @escaping (String, [String: String]) -> Void = { _, _ in },
                 requestTimeoutNanoseconds: UInt64 = 90_000_000_000) {
         self.configuration = configuration; self.apiKey = apiKey; self.clipboard = clipboard
-        self.keyboard = keyboard; self.api = api; self.pause = pause; self.diagnostic = diagnostic
+        self.keyboard = keyboard; self.api = api; self.local = local; self.pause = pause; self.diagnostic = diagnostic
         self.lifecycle = lifecycle; self.requestTimeoutNanoseconds = requestTimeoutNanoseconds
     }
     private func begin(_ action: TranslationAction) -> Run? {
@@ -130,8 +133,10 @@ public struct ReadingTranslationState: Equatable, Identifiable {
         hasError = error || !restored
         status = restored ? message : message + " Unable to restore the clipboard."
         if error {
-            failure = TranslationAPIError.unavailable(URLError.timedOut.rawValue).presentation
-            report(run, "api_error_ready", ["error_id": failure?.code ?? "timeout"])
+            let timeout = run.provider == .localMLX ? LocalModelError.timeout.presentation
+                : TranslationAPIError.unavailable(URLError.timedOut.rawValue).presentation
+            failure = timeout
+            report(run, timeout.action.diagnosticPrefix + "_ready", ["error_id": timeout.code])
         }
     }
     private func perform(_ run: Run) async {
@@ -145,14 +150,18 @@ public struct ReadingTranslationState: Equatable, Identifiable {
                 active = nil; isBusy = false; canCancel = false; task = nil
                 if let pendingFailure = pendingFailure {
                     failure = pendingFailure
-                    let prefix = pendingFailure.action == .apiSettings ? "api_error" : (pendingFailure.action == .readingSettings ? "reading_error" : "permission_error")
-                    report(run, prefix + "_ready", ["error_id": pendingFailure.code])
+                    report(run, pendingFailure.action.diagnosticPrefix + "_ready", ["error_id": pendingFailure.code])
                 }
             }
             report(run, "translation_worker_finished")
         }
         do {
-            let config = try configuration().forAction(run.action), secret = apiKey()
+            let config = try configuration().forAction(run.action)
+            run.provider = config.provider
+            let usesAPI = config.provider == .api
+            let transport = usesAPI ? api : local
+            let secret = usesAPI ? apiKey() : ""
+            let transportEvent = usesAPI ? "api" : "local"
             try config.validate()
             report(run, "configuration_valid", ["preview": "\(config.showTranslationPreview)", "stream": "\(config.streamResponses)"])
             guard keyboard.hasAccessibility else {
@@ -184,9 +193,14 @@ public struct ReadingTranslationState: Equatable, Identifiable {
             run.owned = clipboard.generation
             let selection = try clipboard.snapshot()
             report(run, "selection_received", ["formats": (selection.items.first ?? [:]).keys.sorted().joined(separator: ",")])
-            let document = try Document(selection: selection, translateCodeText: config.translateCodeText)
-            report(run, "document_prepared", ["formatted": "\(document.formatted)", "segments": "\(document.segments.count)"])
-            if config.debugInput { diagnostic(document.diagnostics(selection: selection, app: target.name)) }
+            var document = try Document(selection: selection, translateCodeText: config.translateCodeText)
+            // Small local models cannot reliably produce the structured
+            // "segments" protocol, so formatted documents are translated as
+            // plain text in local mode (structure-preserving paste stays with
+            // the API engine). The API path keeps the JSON segments flow.
+            if !usesAPI, document.formatted { document = .plain(try document.sourceText()) }
+            report(run, "document_prepared", ["formatted": "\(document.formatted)", "segments": "\(document.segments.count)", "provider": usesAPI ? "api" : "local"])
+            if usesAPI && config.debugInput { diagnostic(document.diagnostics(selection: selection, app: target.name)) }
             let input = try document.input()
             guard !input.isEmpty else { throw TranslatorError.message("The selection contains no text to translate.") }
             try check(run)
@@ -194,7 +208,7 @@ public struct ReadingTranslationState: Equatable, Identifiable {
                 throw TranslatorError.message("The selection or clipboard changed while copying. The request was not sent.")
             }
             canCancel = true
-            status = "Translating with \(config.model)…"
+            status = usesAPI ? "Translating with \(config.model)…" : "Translating locally with \(config.localModelID)…"
             if run.action == .readingWindow {
                 // Read-only action never needs a translated clipboard. Restore it
                 // before the result window takes focus and allow normal copying.
@@ -212,13 +226,13 @@ public struct ReadingTranslationState: Equatable, Identifiable {
                 guard !Task.isCancelled else { return }
                 self.abort(run, message: "Translation timed out. Please try again.", error: true, event: "translation_timeout")
             }
-            report(run, "api_begin", ["input_bytes": "\(input.utf8.count)"])
-            let response = try await api.translate(input: input, formatted: document.formatted, configuration: config, apiKey: secret,
+            report(run, transportEvent + "_begin", ["input_bytes": "\(input.utf8.count)"])
+            let response = try await transport.translate(input: input, formatted: document.formatted, configuration: config, apiKey: secret,
                 onUpdate: { [weak self, weak run] content in
                     guard let self = self, let run = run, self.active === run else { return }
                     let now = ProcessInfo.processInfo.systemUptime
                     if now - run.lastProgress >= 1 {
-                        self.report(run, "api_progress", ["result_bytes": "\(content.utf8.count)"])
+                        self.report(run, transportEvent + "_progress", ["result_bytes": "\(content.utf8.count)"])
                         run.lastProgress = now
                     }
                     let text = (try? document.preview(content)) ?? ""
@@ -230,9 +244,11 @@ public struct ReadingTranslationState: Equatable, Identifiable {
                 })
             try check(run)
             run.watchdog?.cancel()
-            report(run, "api_done", ["result_bytes": "\(response.utf8.count)"])
-            if config.debugInput { diagnostic(["model_response": response]) }
-            let output = try document.render(response)
+            report(run, transportEvent + "_done", ["result_bytes": "\(response.utf8.count)"])
+            if usesAPI && config.debugInput { diagnostic(["model_response": response]) }
+            let output: [String: Data]
+            do { output = try document.render(response) }
+            catch where !usesAPI { throw LocalModelError.invalidOutput }
             if !document.formatted, output["public.utf8-plain-text"] != Data(response.utf8) {
                 report(run, "plain_prefix_normalized")
             }
@@ -274,6 +290,8 @@ public struct ReadingTranslationState: Equatable, Identifiable {
                 if let apiError = error as? TranslationAPIError {
                     pendingFailure = apiError.presentation
                     report(run, "api_error", apiError.logFields)
+                } else if let localError = error as? LocalModelError {
+                    pendingFailure = localError.presentation
                 } else if pendingFailure == nil, run.action == .readingWindow, let error = error as? TranslatorError {
                     pendingFailure = .init(title: "Unable to Prepare Reading Translation", message: error.localizedDescription,
                         code: "reading_failed", action: .readingSettings)

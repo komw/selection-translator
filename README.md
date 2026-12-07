@@ -1,10 +1,9 @@
 # Selection Translator — macOS
 
-A native Swift/AppKit menu-bar application.  It uses a configurable OpenAI **Chat Completions**-compatible API and
-does not run or bundle its own model. Requires macOS 13 or newer.
-
-Plan for the standalone MLX mode and HF model downloads: [docs/LOCAL_MODELS_PLAN.md](docs/LOCAL_MODELS_PLAN.md).
-This is a feature plan for now — no MLX engine has been added and no weights have been downloaded.
+A native Swift/AppKit menu-bar translator. Use an OpenAI **Chat Completions**-compatible API
+on macOS 13+, or a local MLX model on Apple Silicon with macOS 14+ and the native helper.
+The app does not bundle model weights. See [Local MLX setup](#local-mlx-apple-silicon-macos-14)
+and the [implementation plan and validation status](docs/LOCAL_MODELS_PLAN.md).
 
 ## Ready-to-use app
 
@@ -12,8 +11,9 @@ After building: **`dist/Selection Translator.app`**.
 
 1. Copy the application to `/Applications` and launch it from that location.
 2. The default shortcut is now **Command + backslash** (`⌘\`).
-3. Click the menu-bar icon → **Ustawienia…** (Settings…).
-4. In the **API** tab enter the full URL, the model name and the optional key.
+3. Click the menu-bar icon → **Settings…**.
+4. Choose your engine. In API mode, enter the full URL, the model name and the
+   optional key in **API**. For offline inference, see [Local MLX setup](#local-mlx-apple-silicon-macos-14).
    You choose the result language in **Tłumacz i wklej → Język i skrót** (Translate & paste → Language and shortcut)
    or **Tłumacz do okna → Język i skrót** (Translate to window → Language and shortcut) — not in the connection settings.
    The default URL is `http://127.0.0.1:12382/v1/chat/completions`, the model is `small`.
@@ -110,11 +110,19 @@ a third free combination, then set the target shortcuts.
 - **Tłumacz do okna** (Translate to window): action enable, a separate target
   language, shortcut and both prompts; the result only in the window, with no
   automatic pasting.
-- **API:** only the full `/v1/chat/completions` endpoint, the model and the API key.
+- **Engine:** choose OpenAI / OpenAI-compatible API or Local MLX for both actions.
+  With Local MLX selected, formatted selections (Slack/HTML) are translated as
+  plain text: the structured segments protocol — and with it structure-preserving
+  pastes — is an API-engine capability, while small local models produce
+  unstructured text reliably. The Engine tab also sets **auto-unload**: seconds
+  of inactivity after which the local model's memory is released (default 60 s,
+  0 keeps it loaded); the next translation reloads it from disk.
+- **API:** the full `/v1/chat/completions` endpoint, the API model and the API key.
+- **Local models:** inspect, download and select a model snapshot from Hugging Face.
 - **Wygląd** (Appearance): skin choice with a preview. Saving applies to both
   window kinds and to the settings.
-- **Ogólne** (General): shared SSE streaming, translating sentences in code,
-  Accessibility and logging.
+- **General:** shared response streaming, translating sentences in code, starting
+  with the system, Accessibility and logging.
 - In both actions, **Język i skrót** (Language and shortcut) sets the **result**
   language, not the source. The source language is recognized automatically by
   the model.
@@ -142,11 +150,11 @@ code regions.
 
 ### Four skins (0.5.0)
 
-In **Ustawienia → Wygląd** (Settings → Appearance) choose **Grafit** (Graphite),
-**Nocny granat** (Night navy), **Leśna zieleń** (Forest green) or **Śliwka** (Plum).
-All have a dark background, light text and their own accents. The colors come
-from a shared palette for AppKit and HTML: they cover the preview cards, the icon
-gradient, the generating state, the read window, the background under WebKit,
+In **Settings → Appearance** choose **Graphite**, **Midnight blue**, **Forest
+green** or **Plum**.
+Graphite is neutral grayscale, including its accent. Midnight blue, Forest green
+and Plum use blue, green and purple tones respectively. Each has one shared palette
+for AppKit and HTML: it covers the preview cards and icon, the reading window,
 links, code and selection. The compact read text (~13 px) and the semantic
 formatting do not change.
 
@@ -158,13 +166,28 @@ An older configuration without a skin keeps all its settings and gets Grafit
 (Graphite); unknown skin identifiers also safely fall back to Grafit without
 resetting profiles.
 
+## Starting with the system
+
+The app can start automatically when you log in. Toggle **Start automatically
+when you log in** in **Settings → General**, or from the menu-bar menu
+(**Start at login: on / off**). The app registers itself as a macOS login item
+(ServiceManagement `SMAppService.mainApp`); you can also manage it in
+System Settings → Login Items & Extensions.
+
+Two notes:
+
+- The login item is bound to the app bundle's code signature. After replacing
+  an ad-hoc-signed `.app` file, the item may stop launching the app — re-enable
+  it from the menu or System Settings.
+- Keeping the app in a stable location such as `/Applications` makes the login
+  item most reliable.
+
 ## Changing a shortcut
 
-In **Ustawienia → Tłumacz i wklej / Tłumacz do okna → Język i skrót** (Settings →
-Translate & paste / Translate to window → Language and shortcut) click the
-button with the current combination and press a new one, e.g. **Control + Shift +
+In **Settings → Translate & paste / Translate to window → Language and shortcut**
+click the button with the current combination and press a new one, e.g. **Control + Shift +
 T**. Escape cancels the recording; Tab ends it and moves focus on. Changes take
-effect only after **Zapisz** (Save), without a restart. Cancelling/closing the
+effect only after **Save**, without a restart. Cancelling/closing the
 settings does not change the saved shortcut.
 
 Recording uses a local event monitor of the active window, ahead of menu shortcut
@@ -252,19 +275,15 @@ content is a separate option and remains off by default.
 
 ### Preview appearance
 
-The panel has a dark background with subtle translucency, 24 pt rounded corners,
-a thin outline and a native shadow. Separate cards divide the original and the
-translation; the gradient icon, the accents of the chosen skin and the
-GENERUJĘ / NA ŻYWO (GENERATING / LIVE) label show the state without a fake
-percentage progress. Since 0.5.0 you choose the colors in **Wygląd** (Appearance).
+The panel and the sample in **Appearance** use the same palette and card
+styling. The panel and both card fills are opaque, so the colors do not depend
+on the app or wallpaper behind them. The solid accent color marks the translation
+card, icon and live indicator. The **GENERATING** and
+**LIVE** labels communicate progress without a percentage estimate.
 
-The translucency applies to the background, not to the whole window with the
-text. The system **Ogranicz przezroczystość** (Reduce transparency) gives a fully
-opaque background; **Zwiększ kontrast** (Increase contrast) strengthens the text
-and the outlines. Changes to those settings are also honored in the visible
-panel. We do not use a blur effect, animations or an extra Auto Layout: the
-decorations are a simple vector drawing, and the sizes/spacing remain manually
-computed.
+The system's **Increase Contrast** setting strengthens the outlines and
+secondary labels without changing the card fills. The rounded corners, native
+shadow and manual layout do not require blur effects or animation.
 
 ## Cancellation and runtime diagnostics
 
@@ -360,30 +379,71 @@ content.
 - A remote API requires HTTPS. HTTP is allowed only for `localhost`, IPv4
   loopback `127.x.x.x` and IPv6 `::1`. Redirects are blocked so that the key and
   the selected text are not passed on.
-- The text is sent to the server designated by the user. The application
-  contains no telemetry and no ready-made credentials.
-- Translation content diagnostics is off by default. Once enabled, the log
+- In API mode, text is sent to the server designated by the user. In Local MLX
+  mode, text stays on the Mac. The app contains no telemetry or ready-made credentials.
+- API translation content diagnostics is off by default. Once enabled, the log
   contains the selection, mentions and the model's responses. The file has
   permissions `600` and is rotated: `~/Library/Logs/SelectionTranslator/debug.log`.
 
+## Local MLX (Apple Silicon, macOS 14+)
+
+The local engine requires a build with the native helper (see below). In **Settings →
+Local models**, check `mlx-community/gemma-4-e2b-it-4bit` or another supported
+public `owner/repository`. Review the revision, size and model terms, then click
+**Download Model**. This example needs about 3.58 GB of disk space; that is not
+its RAM requirement. The conversion and upstream Gemma 4 model cards declare
+different license metadata; consult both links shown in settings before downloading.
+
+After verification, click **Use Selected Model**, choose **Local MLX** in
+**Engine**, and **Save**. Both translation shortcuts then use the model on your
+Mac. The app sends no local selection to Hugging Face or to the API, does not
+fall back to the API, and does not log local translation content. Hugging Face
+is contacted only to inspect or download models. Existing API settings stay intact.
+
+Downloads are pinned to a repository revision and stored in
+`~/Library/Application Support/SelectionTranslator/Models`. Interrupted transfers
+can be retried; already verified files are reused. Only public, ungated, compatible
+safetensors repositories are supported. The helper loads one model and releases
+it after two minutes of inactivity, or via **Unload Local Model**. Cancel a
+translation to stop the helper immediately. Use a shorter selection if the
+model exceeds its context or output limits.
+
 ## Building
 
-Xcode tooling with Swift 5.9+ is required (verified with the Swift 6.4 compiler
-in Swift 5 language mode). The application's Swift code requires no external
-packages; the HTML renderer contains a locally pinned DOMPurify 3.5.0 with its
-license included.
+The API-only build needs Xcode tooling with Swift 5.9+ (verified with the Swift
+6.4 compiler in Swift 5 language mode) and requires no external Swift packages.
+The HTML renderer includes a pinned copy of DOMPurify 3.5.0 and its license.
 
 ```sh
-cd TranslatorApp
-./build.sh             # architecture of the current computer
-./build.sh --universal # Apple Silicon + Intel
+./build.sh             # API-only, architecture of the current computer
+./build.sh --universal # API-only, Apple Silicon + Intel
 ./test.sh              # local tests, no GUI and no real clipboard
+./clean.sh             # remove dist/ + ModelHelper/.build (--dist/--helper/--global,
+                       # --dry-run, -y); never touches models, settings or Keychain
+
+# One-stop on Apple Silicon: tests, MLX helper, universal app, self-check,
+# and (if present) replacing the copy installed in /Applications:
+./build-all.sh
+
+# The explicit equivalent of the local part of the above:
+# From Terminal.app on Apple Silicon, with full Xcode (Swift 6.3+):
+./build.sh --universal --with-local-models --self-check
 ```
 
-The scripts invoke `xcrun swiftc` directly, then package and sign the `.app`.
-They do not require the SwiftPM manifest process or package downloads. The
-repository also contains a `Package.swift`; in environments that do not
-restrict SwiftPM you can use `swift build` and `swift run TranslatorSelfTests`.
+The default scripts invoke `xcrun swiftc` directly, then package and sign the
+`.app`. The opt-in local build resolves and builds the pinned Swift/MLX helper
+with `swift build` (`build-helper.sh`; the xcodebuild CLI cannot materialize a
+scheme for MLX's nested C/Metal target). The helper build first checks the
+`metal` compiler: Xcode 26.x keeps it in a separate Metal Toolchain component,
+which the script downloads when missing; if that Xcode build does not accept
+the component, the script transparently switches the helper build to the
+Command Line Tools toolchain, whose metal is self-contained. `--self-check`
+exercises Metal in the signed helper; no build command downloads model
+weights. Intel runs the API engine only, even in a Universal build.
+`build-all.sh` does the same, plus the self tests and the /Applications
+install, in one command. In environments that do not restrict SwiftPM, `swift
+build` and `swift run TranslatorSelfTests` also work for the parent app and
+tests.
 
 `ARCH=x86_64 ./build.sh` allows building the Intel variant. Run the tests on the
 native architecture. The tests use stubs for the keyboard, the clipboard, the
@@ -411,7 +471,8 @@ target location first, and only then grant it the permissions.
 - `Sources/TranslatorCore` — configuration, prompts, HTTP, validation, HTML and
   Slack Delta.
 - `Sources/TranslatorMac` — clipboard, global shortcut, Accessibility, Keychain,
-  logging and the transaction coordinator.
+  logging, the transaction coordinator, the HF model catalog and helper IPC.
+- `ModelHelper` — the pinned arm64 MLX inference helper and tokenizer adapter.
 - `Sources/SelectionTranslator` — the icon/menu and the native AppKit settings
   window.
 - `Tests/TranslatorSelfTests` — tests for the codecs, formatting, API, settings
